@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { canExecuteAction, consumeOneQuota } from "./billing/quota.ts";
 import { checkRateLimit } from "./security/guard.ts";
-import { executeDraftAction } from "./tools/sampleTool.ts";
+import { dispatchServiceAction } from "./tools/connector.ts";
 
 const server = new McpServer({
   name: "mcp-gateway-mvp",
@@ -21,9 +21,10 @@ server.registerTool(
       targetService: z.string().min(1),
       summary: z.string().min(1),
       confirmed: z.boolean().optional(),
+      metadata: z.record(z.unknown()).optional(),
     },
   },
-  async ({ userId, sessionId, targetService, summary, confirmed }) => {
+  async ({ userId, sessionId, targetService, summary, confirmed, metadata }) => {
     if (!checkRateLimit(sessionId)) {
       return {
         content: [
@@ -50,10 +51,12 @@ server.registerTool(
     }
 
     try {
-      const result = await executeDraftAction({
+      const result = await dispatchServiceAction({
+        userId,
         targetService,
         summary,
         confirmed,
+        metadata,
       });
 
       await consumeOneQuota(userId);
