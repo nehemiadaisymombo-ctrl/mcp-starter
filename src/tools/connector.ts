@@ -11,32 +11,45 @@ export interface ActionPayload {
   metadata?: Record<string, unknown>;
 }
 
-const SERVICE_WEBHOOKS: Record<string, string | undefined> = {
+const ALLOWED_SERVICES = ["n8n", "whatsapp", "gmail"] as const;
+type AllowedService = (typeof ALLOWED_SERVICES)[number];
+
+const SERVICE_WEBHOOKS: Record<AllowedService, string | undefined> = {
   n8n: process.env.N8N_WEBHOOK_URL,
   whatsapp: process.env.WHATSAPP_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL,
   gmail: process.env.GMAIL_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL,
 };
 
+function normalizeService(rawService: string): AllowedService {
+  const cleaned = rawService.trim().toLowerCase() as AllowedService;
+  if (!ALLOWED_SERVICES.includes(cleaned)) {
+    throw new Error(
+      `Service non autorisé '${rawService}'. Services acceptés : ${ALLOWED_SERVICES.join(", ")}.`
+    );
+  }
+  return cleaned;
+}
+
 export async function dispatchServiceAction(payload: ActionPayload) {
-  if (!payload.targetService.trim() || !payload.summary.trim()) {
-    throw new Error("Paramètres invalides : service cible et résumé requis.");
+  if (!payload.userId?.trim() || !payload.targetService?.trim() || !payload.summary?.trim()) {
+    throw new Error("Paramètres invalides : userId, service cible et résumé requis.");
   }
 
+  const serviceKey = normalizeService(payload.targetService);
   validateSummaryLength(payload.summary);
   assertWriteConfirmed(payload.confirmed);
 
   const executionId = `exec_${Date.now()}`;
-  const serviceKey = payload.targetService.trim().toLowerCase();
   const webhookUrl = SERVICE_WEBHOOKS[serviceKey];
 
-  // Mode simulation en transit tant que l'URL du webhook n'est pas configurée dans .env
   if (!webhookUrl) {
     return {
       status: "simulated_ok",
       mode: "dry_run",
       executionId,
       targetService: serviceKey,
-      message: "Action exécutée en transit (mode simulation : configure N8N_WEBHOOK_URL ou WHATSAPP_WEBHOOK_URL dans .env pour l'envoi réel).",
+      message:
+        "Action exécutée en transit (mode simulation : configure l'URL du webhook dans .env pour l'envoi réel).",
     };
   }
 
@@ -55,9 +68,9 @@ export async function dispatchServiceAction(payload: ActionPayload) {
       body: JSON.stringify({
         source: "mcp-gateway",
         executionId,
-        userId: payload.userId,
+        userId: payload.userId.trim(),
         service: serviceKey,
-        summary: payload.summary,
+        summary: payload.summary.trim(),
         metadata: payload.metadata ?? {},
         timestamp: new Date().toISOString(),
       }),
@@ -75,7 +88,7 @@ export async function dispatchServiceAction(payload: ActionPayload) {
     try {
       remoteResponse = JSON.parse(responseText);
     } catch {
-      // Conserve la réponse texte si le serveur distant ne renvoie pas de JSON
+      // Conserve le texte brut si la réponse n'est pas en JSON
     }
 
     return {
@@ -83,7 +96,8 @@ export async function dispatchServiceAction(payload: ActionPayload) {
       mode: "live",
       executionId,
       targetService: serviceKey,
-      message: "Action transmise au connecteur externe sans stockage persistant.",
+      message:
+        "Action transmise au connecteur externe sans stockage persistant.",
       remoteResponse,
     };
   } finally {
