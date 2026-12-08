@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#5C1A24" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>MCP Gateway — Tableau de bord</title>
+  <style>
+    :root {
+      --bg: #FAF8F6;
+      --card: #FFFFFF;
+      --bordeaux: #5C1A24;
+      --bordeaux-dark: #421119;
+      --brown: #4A3728;
+      --muted: #7A6B60;
+      --border: #E6DFD9;
+      --ok: #1E6B45;
+      --warn: #9A5B13;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--brown); padding: 16px; }
+    .container { max-width: 640px; margin: 0 auto; }
+    header {
+      background: var(--bordeaux); color: #fff; padding: 20px;
+      border-radius: 14px; margin-bottom: 16px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    header p { margin: 4px 0 0; font-size: 0.85rem; opacity: 0.85; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px; margin-bottom: 16px;
+      box-shadow: 0 2px 8px rgba(74, 55, 40, 0.04);
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1rem; color: var(--bordeaux); }
+    .row { display: flex; gap: 10px; align-items: center; }
+    input, select, textarea {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+      border-radius: 10px; font-size: 0.95rem; color: var(--brown); background: #fff;
+    }
+    button {
+      background: var(--bordeaux); color: #fff; border: none;
+      padding: 11px 16px; border-radius: 10px; font-weight: 600;
+      cursor: pointer; font-size: 0.95rem;
+    }
+    button:hover { background: var(--bordeaux-dark); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+    .stat-box { background: var(--bg); padding: 12px; border-radius: 10px; text-align: center; }
+    .stat-val { font-size: 1.35rem; font-weight: 700; color: var(--bordeaux); }
+    .stat-lbl { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+      background: var(--bg); border: 1px solid var(--border);
+    }
+    .badge.live { color: var(--ok); border-color: #B7DEC9; background: #F1F9F4; }
+    .badge.sim { color: var(--warn); border-color: #EBD3B3; background: #FDF8F2; }
+    .confirm-box {
+      display: flex; align-items: center; gap: 10px; margin: 12px 0;
+      padding: 10px; background: #FDF6F6; border: 1px solid #E8C5C9; border-radius: 10px;
+    }
+    .confirm-box input { width: auto; transform: scale(1.2); }
+    pre {
+      background: #2B211B; color: #F5EFEA; padding: 12px; border-radius: 10px;
+      overflow-x: auto; font-size: 0.82rem; margin: 12px 0 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>MCP Gateway</h1>
+        <p>Contrôle des quotas & connecteurs en transit</p>
+      </div>
+      <span style="font-size:0.8rem; background:rgba(255,255,255,0.15); padding:6px 10px; border-radius:8px;">PWA v0.1</span>
+    </header>
+
+    <div class="card">
+      <h2>1. Compte & Quota Supabase</h2>
+      <div class="row">
+        <input id="userId" value="test-user-1" placeholder="ID utilisateur" />
+        <button onclick="loadStatus()">Actualiser</button>
+      </div>
+      <div class="stats">
+        <div class="stat-box">
+          <div class="stat-val" id="quotaVal">—</div>
+          <div class="stat-lbl">Actions restantes</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="planVal" style="font-size:1rem; padding-top:4px;">—</div>
+          <div class="stat-lbl">Forfait</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="activeVal" style="font-size:1rem; padding-top:4px;">—</div>
+          <div class="stat-lbl">Statut</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. État des Connecteurs</h2>
+      <div class="badges" id="connectorsList">Chargement...</div>
+    </div>
+
+    <div class="card">
+      <h2>3. Exécuter une action sécurisée</h2>
+      <label style="font-size:0.85rem; color:var(--muted);">Service cible</label>
+      <select id="targetService" style="margin: 6px 0 12px;">
+        <option value="whatsapp">WhatsApp</option>
+        <option value="n8n">Workflow n8n</option>
+        <option value="gmail">Gmail</option>
+      </select>
+
+      <label style="font-size:0.85rem; color:var(--muted);">Résumé de l'action</label>
+      <textarea id="summary" rows="3" style="margin-top:6px;" placeholder="Ex: Envoyer un rappel de loyer au locataire..."></textarea>
+
+      <label class="confirm-box">
+        <input type="checkbox" id="confirmed" />
+        <span style="font-size:0.88rem;"><strong>Confirmation explicite :</strong> j'autorise l'exécution et la consommation d'1 crédit.</span>
+      </label>
+
+      <button style="width:100%;" onclick="runAction()">Lancer l'action</button>
+      <pre id="output">En attente d'action...</pre>
+    </div>
+  </div>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    async function loadStatus() {
+      const userId = document.getElementById("userId").value.trim();
+      const res = await fetch(`/api/status?userId=${encodeURIComponent(userId)}`);
+      const data = await res.json();
+      if (data.quota) {
+        document.getElementById("quotaVal").textContent = data.quota.remaining_actions;
+        document.getElementById("planVal").textContent = data.quota.plan_name;
+        document.getElementById("activeVal").textContent = data.quota.is_active ? "Actif" : "Inactif";
+      }
+      if (data.connectors) {
+        const container = document.getElementById("connectorsList");
+        container.innerHTML = Object.entries(data.connectors)
+          .map(([name, isLive]) =>
+            `<span class="badge ${isLive ? "live" : "sim"}">${name.toUpperCase()} : ${isLive ? "Live" : "Simulation"}</span>`
+          ).join("");
+      }
+    }
+
+    async function runAction() {
+      const out = document.getElementById("output");
+      out.textContent = "Exécution en cours...";
+      const payload = {
+        userId: document.getElementById("userId").value.trim(),
+        targetService: document.getElementById("targetService").value,
+        summary: document.getElementById("summary").value.trim(),
+        confirmed: document.getElementById("confirmed").checked,
+      };
+      const res = await fetch("/api/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      document.getElementById("confirmed").checked = false;
+      await loadStatus();
+    }
+
+    loadStatus();
+  </script>
+</body>
+</html>

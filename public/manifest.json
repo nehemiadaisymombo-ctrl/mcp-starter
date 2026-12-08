@@ -1,0 +1,15 @@
+{
+  "name": "MCP Gateway Manager",
+  "short_name": "MCP Gateway",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F6",
+  "theme_color": "#5C1A24",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
