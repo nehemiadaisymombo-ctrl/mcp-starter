@@ -6,77 +6,64 @@ import { checkRateLimit } from "./security/guard.ts";
 import { dispatchServiceAction } from "./tools/connector.ts";
 
 const server = new McpServer({
-  name: "mcp-gateway-mvp",
-  version: "0.1.0",
+  name: "mcp-gateway",
+  version: "0.2.0",
 });
 
 server.registerTool(
   "run_confirmed_action",
   {
     description:
-      "Exécute une action sur un outil connecté uniquement après confirmation explicite de l'utilisateur et vérification du quota.",
+      "Exécute une action externe (whatsapp, gmail, github, n8n) après vérification du quota et confirmation explicite de l'utilisateur.",
     inputSchema: {
       userId: z.string().min(1),
       sessionId: z.string().min(1),
-      targetService: z.string().min(1),
-      summary: z.string().min(1),
-      confirmed: z.boolean().optional(),
-      metadata: z.record(z.unknown()).optional(),
+      targetService: z.enum(["whatsapp", "gmail", "github", "n8n"]),
+      recipient: z
+        .string()
+        .optional()
+        .describe("Numéro WhatsApp (+228...), adresse e-mail ou dépôt GitHub"),
+      subject: z
+        .string()
+        .optional()
+        .describe("Objet de l'e-mail ou titre de l'issue GitHub"),
+      summary: z
+        .string()
+        .min(1)
+        .max(2000)
+        .describe("Contenu exact du message ou description de l'action"),
+      confirmed: z.boolean(),
     },
   },
-  async ({ userId, sessionId, targetService, summary, confirmed, metadata }) => {
-    if (!checkRateLimit(sessionId)) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: "Limite de requêtes atteinte. Veuillez patienter avant de réessayer.",
-          },
-        ],
-        isError: true,
-      };
+  async ({ userId, sessionId, targetService, recipient, subject, summary, confirmed }) => {
+    if (!checkRateLimit(`${userId}:${sessionId}`)) {
+      throw new Error("Limite de requêtes atteinte. Patientez une minute.");
     }
 
     const allowed = await canExecuteAction(userId);
     if (!allowed) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: "Quota épuisé ou abonnement inactif.",
-          },
-        ],
-        isError: true,
-      };
+      throw new Error("Quota épuisé ou abonnement inactif.");
     }
 
-    try {
-      const result = await dispatchServiceAction({
-        userId,
-        targetService,
-        summary,
-        confirmed,
-        metadata,
-      });
+    const result = await dispatchServiceAction({
+      userId,
+      targetService,
+      recipient,
+      subject,
+      summary,
+      confirmed,
+    });
 
-      await consumeOneQuota(userId);
+    await consumeOneQuota(userId);
 
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(result),
-          },
-        ],
-      };
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Erreur inattendue.";
-      return {
-        content: [{ type: "text", text: message }],
-        isError: true,
-      };
-    }
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(result),
+        },
+      ],
+    };
   }
 );
 
@@ -86,6 +73,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("Erreur fatale du serveur MCP :", err);
+  console.error("Erreur serveur MCP :", err);
   process.exit(1);
 });
