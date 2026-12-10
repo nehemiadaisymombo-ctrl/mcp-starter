@@ -20,11 +20,30 @@ const AI_MODEL =
   process.env.AI_MODEL ||
   (useGemini ? "gemini-3.5-flash-lite" : "llama-3.3-70b-versatile");
 
+async function askModel(messages: any[], tools: any[]) {
+  const res = await fetch(AI_API_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${AI_API_KEY}`,
+    },
+    body: JSON.stringify({
+      model: AI_MODEL,
+      messages,
+      tools,
+      tool_choice: "auto",
+    }),
+  });
+  const data: any = await res.json();
+  if (!res.ok) {
+    throw new Error(`Erreur API IA : ${JSON.stringify(data)}`);
+  }
+  return data.choices[0].message;
+}
+
 async function main() {
   if (!AI_API_KEY) {
-    console.error(
-      "❌ Clé API manquante : ajoute GEMINI_API_KEY (ou GROQ_API_KEY) dans .env."
-    );
+    console.error("❌ Clé API manquante dans .env.");
     process.exit(1);
   }
 
@@ -34,7 +53,7 @@ async function main() {
   });
 
   const mcpClient = new Client(
-    { name: "ai-orchestrator", version: "0.1.0" },
+    { name: "ai-orchestrator", version: "0.2.0" },
     { capabilities: {} }
   );
 
@@ -52,64 +71,68 @@ async function main() {
 
   const rl = createInterface({ input, output });
   const userPrompt = await rl.question(
-    `\n🤖 Quelle action veux-tu demander à Gemini (${AI_MODEL}) ?\n> `
+    `\n🤖 Que veux-tu demander à Gemini (${AI_MODEL}) ?\n> `
   );
 
   const messages: any[] = [
     {
       role: "system",
       content:
-        "Tu es un assistant connecté à une passerelle MCP. Utilise userId='test-user-1' et sessionId='session-ai-1'. Lorsque l'utilisateur demande d'envoyer un message ou déclencher une action externe (whatsapp, gmail, n8n), appelle l'outil run_confirmed_action avec confirmed=false pour proposer l'action.",
+        "Tu es un assistant connecté à une passerelle MCP. Utilise userId='test-user-1' et sessionId='session-ai-1'. Pour consulter les crédits ou connecteurs, appelle check_account_status. Pour exécuter une action externe (whatsapp, gmail, github, n8n), appelle run_confirmed_action avec confirmed=false et extrait le destinataire (recipient) et l'objet (subject) si mentionnés.",
     },
     { role: "user", content: userPrompt },
   ];
 
-  const aiRes = await fetch(AI_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${AI_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: AI_MODEL,
-      messages,
-      tools: openAiTools,
-      tool_choice: "auto",
-    }),
-  });
+  let assistantMsg = await askModel(messages, openAiTools);
 
-  const aiData: any = await aiRes.json();
-  if (!aiRes.ok) {
-    throw new Error(`Erreur API IA : ${JSON.stringify(aiData)}`);
-  }
-
-  const assistantMsg = aiData.choices[0].message;
-
-  if (assistantMsg.tool_calls && assistantMsg.tool_calls.length > 0) {
+  while (assistantMsg.tool_calls && assistantMsg.tool_calls.length > 0) {
     const toolCall = assistantMsg.tool_calls[0];
+    const toolName = toolCall.function.name;
     const args = JSON.parse(toolCall.function.arguments);
 
-    console.log("\n📋 Proposition d'action de Gemini :");
-    console.log(`   • Service : ${args.targetService}`);
-    console.log(`   • Résumé  : ${args.summary}`);
+    if (toolName === "check_account_status") {
+      console.log("\n🔍 Lecture du statut du compte via MCP...");
+      const readResult = await mcpClient.callTool({
+        name: toolName,
+        arguments: args,
+      });
 
-    const answer = await rl.question(
-      "\n⚠️ Confirmer l'exécution et décrémenter 1 crédit ? (oui/non) : "
-    );
-    const confirmed = answer.trim().toLowerCase() === "oui";
+      messages.push(assistantMsg);
+      messages.push({
+        role: "tool",
+        tool_call_id: toolCall.id,
+        content: JSON.stringify(readResult.content),
+      });
 
-    const mcpResult = await mcpClient.callTool({
-      name: toolCall.function.name,
-      arguments: {
-        ...args,
-        confirmed,
-      },
-    });
+      assistantMsg = await askModel(messages, openAiTools);
+      continue;
+    }
 
-    console.log("\n✅ Réponse MCP :");
-    console.log(JSON.stringify(mcpResult, null, 2));
-  } else {
-    console.log("\n💬 Réponse directe :", assistantMsg.content);
+    if (toolName === "run_confirmed_action") {
+      console.log("\n📋 Proposition d'action de Gemini :");
+      console.log(`   • Service      : ${args.targetService}`);
+      if (args.recipient) console.log(`   • Destinataire : ${args.recipient}`);
+      if (args.subject) console.log(`   • Objet        : ${args.subject}`);
+      console.log(`   • Contenu      : ${args.summary}`);
+
+      const answer = await rl.question(
+        "\n⚠️ Confirmer l'exécution et décrémenter 1 crédit ? (oui/non) : "
+      );
+      const confirmed = answer.trim().toLowerCase() === "oui";
+
+      const mcpResult = await mcpClient.callTool({
+        name: toolName,
+        arguments: { ...args, confirmed },
+      });
+
+      console.log("\n✅ Réponse MCP :");
+      console.log(JSON.stringify(mcpResult, null, 2));
+      break;
+    }
+  }
+
+  if (!assistantMsg.tool_calls || assistantMsg.tool_calls.length === 0) {
+    console.log("\n💬 Réponse Gemini :", assistantMsg.content);
   }
 
   rl.close();
